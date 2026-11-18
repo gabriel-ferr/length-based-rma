@@ -3,18 +3,18 @@
 #   using DEFAULT_TIMESERIES_LENGTH points per time-series.
 #   Here, we generate:
 #   - Gaussian white noise (GWN)
-#   - Red noise
 #   - Hénon map
 #   - Lorenz system
 #   - Harmonic oscillator
+#
+#   The threshold is ε = THRESHOLD_RANGE_SAMPLING[j] * dmax, where dmax is the
+#   maximum distance between two points of the series.
 # --------------------------------------------------------------------------------
 using DrWatson
 @quickactivate "Length based RMA"
 include(projectdir("settings.jl"))
 # --------------------------------------------------------------------------------
 using BSON
-using CorrNoise
-using Distances
 using Distributions
 using DynamicalSystemsBase
 using PredefinedDynamicalSystems
@@ -23,6 +23,7 @@ using RecurrenceAnalysis
 using RecurrenceMicrostatesAnalysis
 # --------------------------------------------------------------------------------
 include(srcdir("measures.jl"))
+include(srcdir("rmt.jl"))
 # --------------------------------------------------------------------------------
 function harmonic_oscilator!(du, u, p, _)
     ω = p
@@ -30,29 +31,22 @@ function harmonic_oscilator!(du, u, p, _)
     du[1] = v
     du[2] = -(ω^2) * x
 end
-
-rng = Oof2RNG(GaussRNG(), 1e-3, 1.0, 1e2)
 # --------------------------------------------------------------------------------
-results = Array{Float64, 7}(undef, NUM_INITIAL_CONDITIONS, length(THRESHOLD_RANGE_SAMPLING), length(SAMPLING_RATIO_RANGE), 5, 3, 2, 2)
+#   results[ic, threshold, sampling ratio, system, measure, (1: RP, 2: RMA), ℓmin]
+#   The RP reference does not depend on the sampling ratio: it is stored at index 1.
+results = fill(NaN, NUM_INITIAL_CONDITIONS, length(THRESHOLD_RANGE_SAMPLING), length(SAMPLING_RATIO_RANGE), 4, 3, 2, 2)
 # --------------------------------------------------------------------------------
 @showprogress for i ∈ 1:NUM_INITIAL_CONDITIONS
     gwn = StateSpaceSet(rand(Normal(0, 1), DEFAULT_TIMESERIES_LENGTH))
-    rn =  StateSpaceSet([randoof2(rng) for i in 1:DEFAULT_TIMESERIES_LENGTH])
 
-    sys = PredefinedDynamicalSystems.henon(rand(Uniform(0, 1), 2); a = henon_params[1], b = henon_params[2])
-    henon, _ = trajectory(sys, DEFAULT_TIMESERIES_LENGTH; Ttr = TRANSIENT_TIME)
-    henon = henon[1:DEFAULT_TIMESERIES_LENGTH]
-
+    henon = nothing
     while true
-        if any(isfinite, Iterators.flatten(henon))
-            break
-        end
-
         sys = PredefinedDynamicalSystems.henon(rand(Uniform(0, 1), 2); a = henon_params[1], b = henon_params[2])
         henon, _ = trajectory(sys, DEFAULT_TIMESERIES_LENGTH; Ttr = TRANSIENT_TIME)
         henon = henon[1:DEFAULT_TIMESERIES_LENGTH]
+        all(isfinite, Iterators.flatten(henon)) && break
     end
-    
+
     sys = PredefinedDynamicalSystems.lorenz(rand(Uniform(0, 1), 3); σ = lorenz_params[1], β = lorenz_params[2], ρ = lorenz_params[3])
     lorenz, _ = trajectory(sys, DEFAULT_TIMESERIES_LENGTH * 0.2 + 1; Ttr = TRANSIENT_TIME * 0.2, Δt = 0.2)
     lorenz = lorenz[1:DEFAULT_TIMESERIES_LENGTH]
@@ -61,21 +55,17 @@ results = Array{Float64, 7}(undef, NUM_INITIAL_CONDITIONS, length(THRESHOLD_RANG
     ho, _ = trajectory(sys, DEFAULT_TIMESERIES_LENGTH * 0.01 + 1; Ttr = TRANSIENT_TIME * 0.01, Δt = 0.01)
     ho = ho[1:DEFAULT_TIMESERIES_LENGTH]
 
-    input = [gwn, rn, henon, lorenz, ho]
+    input = [gwn, henon, lorenz, ho]
 
     # -----
-    dmax = [
-        sqrt((maximum(pairwise(Euclidean(), gwn)) - minimum(pairwise(Euclidean(), gwn))).^2),
-        sqrt((maximum(pairwise(Euclidean(), rn)) - minimum(pairwise(Euclidean(), rn))).^2),
-        sqrt((maximum(pairwise(Euclidean(), henon)) - minimum(pairwise(Euclidean(), henon))).^2),
-        sqrt((maximum(pairwise(Euclidean(), lorenz)) - minimum(pairwise(Euclidean(), lorenz))).^2),
-        sqrt((maximum(pairwise(Euclidean(), ho)) - minimum(pairwise(Euclidean(), ho))).^2),
-    ]
+    #   Maximum pairwise distance, without building the distance matrix.
+    dmax = [recurrence_threshold(RecurrenceThresholdScaled(1.0, maximum), x) for x in input]
     # -----
 
     for j ∈ eachindex(THRESHOLD_RANGE_SAMPLING)
         for s ∈ eachindex(input)
-            rp = RecurrenceMatrix(input[s], dmax[s] * THRESHOLD_RANGE_SAMPLING[j])
+            ε = dmax[s] * THRESHOLD_RANGE_SAMPLING[j]
+            rp = RecurrenceMatrix(input[s], ε)
             # -----
             results[i, j, 1, s, 1, 1, 1] = dl_average(rp.data; lmin = 1, theiler=0)
             results[i, j, 1, s, 1, 1, 2] = dl_average(rp.data; lmin = 2, theiler=0)
@@ -87,14 +77,15 @@ results = Array{Float64, 7}(undef, NUM_INITIAL_CONDITIONS, length(THRESHOLD_RANG
             results[i, j, 1, s, 3, 1, 2] = mean_recurrence_time_v2(rp; wmin = 2)
             # -----
             for n ∈ eachindex(SAMPLING_RATIO_RANGE)
-                results[i, j, n, s, 1, 2, 1] = complexity(RecurrenceAverageDiagonal(1, dmax[s] * THRESHOLD_RANGE_SAMPLING[j]; ratio = SAMPLING_RATIO_RANGE[n]), input[s])
-                results[i, j, n, s, 1, 2, 2] = complexity(RecurrenceAverageDiagonal(2, dmax[s] * THRESHOLD_RANGE_SAMPLING[j]; ratio = SAMPLING_RATIO_RANGE[n]), input[s])
+                ratio = SAMPLING_RATIO_RANGE[n]
+                results[i, j, n, s, 1, 2, 1] = complexity(RecurrenceAverageDiagonal(1, ε; ratio = ratio), input[s])
+                results[i, j, n, s, 1, 2, 2] = complexity(RecurrenceAverageDiagonal(2, ε; ratio = ratio), input[s])
 
-                results[i, j, n, s, 2, 2, 1] = complexity(RecurrenceTrappingTime(1, dmax[s] * THRESHOLD_RANGE_SAMPLING[j]; ratio = SAMPLING_RATIO_RANGE[n]), input[s])
-                results[i, j, n, s, 2, 2, 2] = complexity(RecurrenceTrappingTime(2, dmax[s] * THRESHOLD_RANGE_SAMPLING[j]; ratio = SAMPLING_RATIO_RANGE[n]), input[s])
+                results[i, j, n, s, 2, 2, 1] = complexity(RecurrenceTrappingTime(1, ε; ratio = ratio), input[s])
+                results[i, j, n, s, 2, 2, 2] = complexity(RecurrenceTrappingTime(2, ε; ratio = ratio), input[s])
 
-                results[i, j, n, s, 3, 2, 1] = complexity(RecurrenceMeanTime(1, dmax[s] * THRESHOLD_RANGE_SAMPLING[j]; ratio = SAMPLING_RATIO_RANGE[n]), input[s])
-                results[i, j, n, s, 3, 2, 2] = complexity(RecurrenceMeanTime(2, dmax[s] * THRESHOLD_RANGE_SAMPLING[j]; ratio = SAMPLING_RATIO_RANGE[n]), input[s])
+                results[i, j, n, s, 3, 2, 1] = complexity(RecurrenceMeanTime(1, ε; ratio = ratio), input[s])
+                results[i, j, n, s, 3, 2, 2] = complexity(RecurrenceMeanTime(2, ε; ratio = ratio), input[s])
             end
             # -----
         end

@@ -9,6 +9,8 @@ const THRESHOLD_RANGE_SAMPLING = range(0.01, 0.5, 25)
 const SAMPLING_RATIO_RANGE = [0.01, 0.05, 0.1, 0.25, 0.5]
 
 const FIXED_THRESHOLD = 0.5
+#   Recurrence rate used to set ε in the time series length test (scripts/series_len)
+const FIXED_RECURRENCE_RATE = 0.25
 
 #   [TIME SERIES SETTINGS]
 const NUM_INITIAL_CONDITIONS = 100
