@@ -34,6 +34,15 @@ function harmonic_oscilator!(du, u, p, _)
     du[2] = -(ω^2) * x
 end
 # --------------------------------------------------------------------------------
+#   Output: data/results_series_len_rr=<RR>.bson. An existing file for the same RR is
+#   never overwritten (checked here, before the long computation starts); delete or
+#   rename it by hand, or run with SERIES_LEN_OVERWRITE=1, to recompute it.
+const out_file = datadir("results_series_len_rr=$(FIXED_RECURRENCE_RATE).bson")
+if isfile(out_file) && get(ENV, "SERIES_LEN_OVERWRITE", "0") != "1"
+    error("$(out_file) already exists. Change FIXED_RECURRENCE_RATE in settings.jl, or run with SERIES_LEN_OVERWRITE=1 to replace it.")
+end
+println("RR = $(FIXED_RECURRENCE_RATE) → $(out_file)")
+# --------------------------------------------------------------------------------
 results = Array{Float64, 5}(undef, NUM_INITIAL_CONDITIONS, length(TIMESERIES_LENGTH_RANGE), 4, 3, 2)
 thresholds = Array{Float64, 3}(undef, NUM_INITIAL_CONDITIONS, length(TIMESERIES_LENGTH_RANGE), 4)
 rr_rp = Array{Float64, 3}(undef, NUM_INITIAL_CONDITIONS, length(TIMESERIES_LENGTH_RANGE), 4)
@@ -81,4 +90,8 @@ rr_rp = Array{Float64, 3}(undef, NUM_INITIAL_CONDITIONS, length(TIMESERIES_LENGT
     end
 end
 # --------------------------------------------------------------------------------
-BSON.@save datadir("results_series_len.bson") results thresholds rr_rp
+#   One file per recurrence rate, so runs with different RRs never overwrite each other.
+rr = FIXED_RECURRENCE_RATE
+lengths = collect(TIMESERIES_LENGTH_RANGE)
+BSON.@save out_file results thresholds rr_rp rr lengths
+println("Saved $(out_file)")
