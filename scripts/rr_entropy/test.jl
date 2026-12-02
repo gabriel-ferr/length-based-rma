@@ -56,7 +56,7 @@ results = Array{Float64, 6}(undef, NUM_INITIAL_CONDITIONS, length(THRESHOLD_RANG
     end
     
     sys = PredefinedDynamicalSystems.lorenz(rand(Uniform(0, 1), 3); σ = lorenz_params[1], β = lorenz_params[2], ρ = lorenz_params[3])
-    lorenz, _ = trajectory(sys, DEFAULT_TIMESERIES_LENGTH * 0.2 + 1; Ttr = TRANSIENT_TIME * 0.2, Δt = 0.2)
+    lorenz, _ = trajectory(sys, DEFAULT_TIMESERIES_LENGTH * 0.05 + 1; Ttr = TRANSIENT_TIME * 0.05, Δt = 0.05)
     lorenz = lorenz[1:DEFAULT_TIMESERIES_LENGTH]
 
     sys = CoupledODEs(harmonic_oscilator!, rand(2), ho_params)
